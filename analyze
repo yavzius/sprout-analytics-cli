@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""
+Sprout Analytics CLI
+Professional CLI tool for Sprout Social data analysis
+"""
+
+import argparse
+import sys
+import os
+import logging
+from datetime import datetime, timedelta
+from typing import Dict, Optional, Tuple
+
+import pandas as pd
+import numpy as np
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
+logger = logging.getLogger(__name__)
+
+def clean_numeric(value):
+    """Clean numeric values from Sprout exports."""
+    if pd.isna(value):
+        return 0
+    if isinstance(value, str):
+        return pd.to_numeric(value.replace(',', ''), errors='coerce')
+    return pd.to_numeric(value, errors='coerce')
+
+def calculate_periods(period_spec=None, compare_spec=None, yoy_spec=None):
+    """Calculate comparison periods."""
+    
+    if compare_spec:
+        dates = [d.strip() for d in compare_spec.split(',')]
+        if len(dates) != 4:
+            raise ValueError("Compare format: YYYY-MM-DD,YYYY-MM-DD,YYYY-MM-DD,YYYY-MM-DD")
+        return tuple(dates)
+    
+    elif yoy_spec:
+        dates = [d.strip() for d in yoy_spec.split(',')]
+        if len(dates) != 2:
+            raise ValueError("YoY format: YYYY-MM-DD,YYYY-MM-DD")
+        
+        current_start = datetime.strptime(dates[0], '%Y-%m-%d').date()
+        current_end = datetime.strptime(dates[1], '%Y-%m-%d').date()
+        prev_start = current_start.replace(year=current_start.year - 1)
+        prev_end = current_end.replace(year=current_end.year - 1)
+        
+        return (prev_start.strftime('%Y-%m-%d'), prev_end.strftime('%Y-%m-%d'),
+                current_start.strftime('%Y-%m-%d'), current_end.strftime('%Y-%m-%d'))
+    
+    elif period_spec:
+        dates = [d.strip() for d in period_spec.split(',')]
+        if len(dates) != 2:
+            raise ValueError("Period format: YYYY-MM-DD,YYYY-MM-DD")
+        
+        start_date = datetime.strptime(dates[0], '%Y-%m-%d').date()
+        end_date = datetime.strptime(dates[1], '%Y-%m-%d').date()
+        period_length = (end_date - start_date).days + 1
+        
+        prev_end = start_date - timedelta(days=1)
+        prev_start = prev_end - timedelta(days=period_length - 1)
+        
+        return (prev_start.strftime('%Y-%m-%d'), prev_end.strftime('%Y-%m-%d'),
+                start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d'))
+    
+    else:
+        # Default: this week vs last week
+        today = datetime.now().date()
+        days_since_monday = today.weekday()
+        
+        this_week_start = today - timedelta(days=days_since_monday)
+        this_week_end = this_week_start + timedelta(days=6)
+        last_week_start = this_week_start - timedelta(days=7)
+        last_week_end = this_week_start - timedelta(days=1)
+        
+        return (last_week_start.strftime('%Y-%m-%d'), last_week_end.strftime('%Y-%m-%d'),
+                this_week_start.strftime('%Y-%m-%d'), this_week_end.strftime('%Y-%m-%d'))
+
+def analyze_platform(data, platform_name):
+    """Analyze platform performance with comprehensive deep analysis modules."""
+    
+    if len(data) == 0:
+        return {
+            'posts': 0,
+            'total_engagement': 0,
+            'avg_engagement': 0,
+            'insights': [],
+            'comprehensive_analysis': {}
+        }
+    
+    # Import platform-specific comprehensive analysis modules
+    try:
+        if platform_name == 'Instagram':
+            from modules.instagram_analysis import analyze_instagram_comprehensive, generate_instagram_insights
+            comprehensive = analyze_instagram_comprehensive(data)
+            insight_text = generate_instagram_insights(comprehensive)
+            
+        elif platform_name == 'LinkedIn':
+            from modules.linkedin_analysis import analyze_linkedin_comprehensive, generate_linkedin_insights
+            comprehensive = analyze_linkedin_comprehensive(data)
+            insight_text = generate_linkedin_insights(comprehensive)
+            
+        elif platform_name == 'TikTok':
+            from modules.tiktok_analysis import analyze_tiktok_comprehensive, generate_tiktok_insights
+            comprehensive = analyze_tiktok_comprehensive(data)
+            insight_text = generate_tiktok_insights(comprehensive)
+            
+        else:
+            # Basic analysis for other platforms
+            comprehensive = {}
+            insight_text = "Basic analysis performed"
+            
+    except ImportError:
+        # Fallback to basic analysis
+        comprehensive = {}
+        insight_text = "Comprehensive module not available"
+    
+    # Clean engagements
+    data = data.copy()
+    data['Engagements'] = data['Engagements'].apply(clean_numeric)
+    
+    # Basic metrics + comprehensive analysis
+    results = {
+        'posts': len(data),
+        'total_engagement': int(data['Engagements'].sum()),
+        'avg_engagement': round(float(data['Engagements'].mean()), 1),
+        'content_types': data['Content Type'].value_counts().to_dict(),
+        'comprehensive_analysis': comprehensive,
+        'insights': [insight_text] if insight_text != "Basic analysis performed" else [],
+        'detailed_insights_available': len(comprehensive) > 0
+    }
+    
+    return results
+
+def format_analysis_data_as_markdown(results: Dict, event_name: str, p1_start: str, p1_end: str, p2_start: str, p2_end: str) -> str:
+    """Convert analysis results to markdown format for data export."""
+    
+    def format_metrics_section(metrics: Dict, title: str) -> str:
+        """Format a metrics dictionary as markdown."""
+        if not metrics:
+            return f"### {title}\nNo data available\n\n"
+        
+        content = f"### {title}\n\n"
+        
+        # Summary section
+        if 'summary' in metrics:
+            summary = metrics['summary']
+            content += "**Summary:**\n"
+            for key, value in summary.items():
+                formatted_key = key.replace('_', ' ').title()
+                if isinstance(value, (int, float)):
+                    if 'engagement' in key.lower():
+                        content += f"- {formatted_key}: {value:,}\n"
+                    else:
+                        content += f"- {formatted_key}: {value:,}\n"
+                else:
+                    content += f"- {formatted_key}: {value}\n"
+            content += "\n"
+        
+        # Additional metrics
+        for key, value in metrics.items():
+            if key == 'summary':
+                continue
+            
+            if isinstance(value, dict):
+                content += f"**{key.replace('_', ' ').title()}:**\n"
+                for sub_key, sub_value in value.items():
+                    formatted_sub_key = sub_key.replace('_', ' ').title()
+                    if isinstance(sub_value, (int, float)):
+                        content += f"- {formatted_sub_key}: {sub_value:,}\n"
+                    else:
+                        content += f"- {formatted_sub_key}: {sub_value}\n"
+                content += "\n"
+            elif isinstance(value, list) and value:
+                content += f"**{key.replace('_', ' ').title()}:**\n"
+                for item in value:
+                    content += f"- {item}\n"
+                content += "\n"
+            elif not isinstance(value, (list, dict)):
+                formatted_key = key.replace('_', ' ').title()
+                content += f"**{formatted_key}:** {value}\n\n"
+        
+        return content
+    
+    markdown_content = f"# {event_name} - Data Export\n\n"
+    markdown_content += f"**Analysis Period:**\n"
+    markdown_content += f"- Period 1: {p1_start} to {p1_end}\n"
+    markdown_content += f"- Period 2: {p2_start} to {p2_end}\n\n"
+    markdown_content += f"**Export Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+    
+    markdown_content += "---\n\n"
+    
+    # Platform-by-platform data
+    for platform, platform_data in results.items():
+        markdown_content += f"## {platform}\n\n"
+        
+        if 'period1' in platform_data:
+            markdown_content += format_metrics_section(platform_data['period1'], f"Period 1 ({p1_start} to {p1_end})")
+        
+        if 'period2' in platform_data:
+            markdown_content += format_metrics_section(platform_data['period2'], f"Period 2 ({p2_start} to {p2_end})")
+        
+        markdown_content += "---\n\n"
+    
+    return markdown_content
+
+def generate_markdown_report(results, event_name, p1_start, p1_end, p2_start, p2_end):
+    """Generate professional markdown report."""
+    
+    total_eng_p1 = sum([p['period1']['total_engagement'] for p in results.values()])
+    total_eng_p2 = sum([p['period2']['total_engagement'] for p in results.values()])
+    total_posts_p1 = sum([p['period1']['posts'] for p in results.values()])
+    total_posts_p2 = sum([p['period2']['posts'] for p in results.values()])
+    
+    engagement_change = ((total_eng_p2 - total_eng_p1) / total_eng_p1 * 100) if total_eng_p1 > 0 else 0
+    
+    report = f"""# {event_name} Performance Analysis
+
+**Period 1**: {p1_start} to {p1_end}  
+**Period 2**: {p2_start} to {p2_end}  
+**Generated**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+
+## Executive Summary
+
+**Overall Performance**: {engagement_change:+.1f}% engagement change  
+**Platforms Analyzed**: {len(results)}  
+**Total Posts**: {total_posts_p1:,} → {total_posts_p2:,} ({total_posts_p2-total_posts_p1:+,})
+
+## Platform Performance
+
+| Platform | Period 1 | Period 2 | Change | Avg Engagement |
+|----------|----------|----------|---------|----------------|"""
+
+    for platform, data in results.items():
+        p1_eng = data['period1']['total_engagement']
+        p2_eng = data['period2']['total_engagement']
+        change_pct = ((p2_eng - p1_eng) / p1_eng * 100) if p1_eng > 0 else 0
+        avg_eng = data['period2']['avg_engagement']
+        
+        report += f"\n| {platform} | {p1_eng:,} | {p2_eng:,} | {change_pct:+.1f}% | {avg_eng:.0f} |"
+    
+    report += f"""
+
+## Platform Insights
+
+"""
+    
+    for platform, data in results.items():
+        insights = data['period2'].get('insights', [])
+        posts_p1 = data['period1']['posts']
+        posts_p2 = data['period2']['posts']
+        
+        report += f"""### {platform}
+**Volume**: {posts_p1} → {posts_p2} posts  
+**Performance**: {data['period2']['avg_engagement']:.0f} avg engagement  
+"""
+        
+        if insights:
+            report += f"**Key Insights**: {'; '.join(insights[:3])}  \n"
+        
+        report += "\n"
+    
+    report += """## Strategic Recommendations
+
+1. **Focus on top-performing platforms** for resource allocation
+2. **Scale successful content types** identified in platform analysis  
+3. **Optimize posting strategies** based on performance patterns
+4. **Address underperforming areas** with targeted improvements
+
+---
+
+*Run with --ai flag for GPT-5 powered strategic insights and detailed optimization recommendations*
+"""
+    
+    return report
+
+def main():
+    """Main CLI interface."""
+    
+    parser = argparse.ArgumentParser(
+        prog='analyze',
+        description='Sprout Analytics CLI - Professional Sprout Social data analysis',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+examples:
+  ./analyze                                       # this week vs last week
+  ./analyze --period 2025-09-21,2025-09-28      # custom period vs previous
+  ./analyze --yoy 2025-09-21,2025-09-28         # year-over-year comparison
+  ./analyze --compare 2024-09-22,2024-09-29,2025-09-21,2025-09-28 --event "Conference"
+  ./analyze --period 2025-09-21,2025-09-28 --event "Conference Week" --ai
+        """
+    )
+    
+    parser.add_argument('--period', help='analysis period: YYYY-MM-DD,YYYY-MM-DD')
+    parser.add_argument('--compare', help='custom comparison: YYYY-MM-DD,YYYY-MM-DD,YYYY-MM-DD,YYYY-MM-DD')
+    parser.add_argument('--yoy', help='year-over-year: YYYY-MM-DD,YYYY-MM-DD')
+    parser.add_argument('--event', default='Performance Analysis', help='event name')
+    parser.add_argument('--ai', action='store_true', help='generate AI insights using GPT-5')
+    parser.add_argument('--export-data', action='store_true', help='export detailed data as markdown')
+    
+    args = parser.parse_args()
+    
+    # Check data file
+    data_file = "data/post_level_performance.csv"
+    if not os.path.exists(data_file):
+        logger.error(f"Data file not found: {data_file}")
+        logger.info("Place your Sprout Social CSV export at data/post_level_performance.csv")
+        sys.exit(1)
+    
+    # Load data
+    logger.info(f"Loading data from {data_file}")
+    try:
+        df = pd.read_csv(data_file, low_memory=False)
+        df['Date'] = pd.to_datetime(df['Date'], format='%m/%d/%Y %I:%M %p', errors='coerce')
+        logger.info(f"Loaded {len(df):,} posts from {df['Date'].min()} to {df['Date'].max()}")
+    except Exception as e:
+        logger.error(f"Failed to load data: {e}")
+        sys.exit(1)
+    
+    # Calculate periods
+    try:
+        p1_start, p1_end, p2_start, p2_end = calculate_periods(args.period, args.compare, args.yoy)
+        logger.info(f"Comparing {p1_start} to {p1_end} vs {p2_start} to {p2_end}")
+    except Exception as e:
+        logger.error(f"Period calculation failed: {e}")
+        sys.exit(1)
+    
+    # Filter data
+    p1_data = df[(df['Date'] >= pd.Timestamp(p1_start)) & (df['Date'] <= pd.Timestamp(p1_end))]
+    p2_data = df[(df['Date'] >= pd.Timestamp(p2_start)) & (df['Date'] <= pd.Timestamp(p2_end))]
+    
+    logger.info(f"Period 1: {len(p1_data)} posts")
+    logger.info(f"Period 2: {len(p2_data)} posts")
+    
+    # Analyze platforms
+    platforms = sorted(list(set(p1_data['Network'].unique()) | set(p2_data['Network'].unique())))
+    platforms = [p for p in platforms if pd.notna(p)]
+    
+    analysis_results = {}
+    
+    for platform in platforms:
+        logger.info(f"Analyzing {platform}")
+        
+        p1_platform = p1_data[p1_data['Network'] == platform]
+        p2_platform = p2_data[p2_data['Network'] == platform]
+        
+        p1_metrics = analyze_platform(p1_platform, platform)
+        p2_metrics = analyze_platform(p2_platform, platform)
+        
+        analysis_results[platform] = {
+            'period1': p1_metrics,
+            'period2': p2_metrics
+        }
+    
+    logger.info("Analysis complete")
+    
+    # Generate outputs
+    os.makedirs("output", exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
+    event_slug = args.event.lower().replace(' ', '_')
+    
+    # Generate markdown report
+    report_content = generate_markdown_report(analysis_results, args.event, p1_start, p1_end, p2_start, p2_end)
+    
+    # Optional detailed data export - append to main report
+    if args.export_data:
+        detailed_data = format_analysis_data_as_markdown(analysis_results, args.event, p1_start, p1_end, p2_start, p2_end)
+        report_content += "\n\n" + "="*80 + "\n\n" + detailed_data
+        logger.info("Detailed data appended to analysis report")
+    
+    report_file = f"output/{event_slug}_analysis_{timestamp}.md"
+    with open(report_file, 'w') as f:
+        f.write(report_content)
+    
+    # AI insights
+    if args.ai:
+        logger.info("Generating AI insights...")
+        
+        try:
+            from openai import OpenAI
+            
+            api_key = os.getenv('OPENAI_API_KEY')
+            if not api_key:
+                logger.warning("OPENAI_API_KEY not found. Skipping AI analysis.")
+            else:
+                client = OpenAI(api_key=api_key)
+                
+                # Create AI prompt
+                prompt = f"""
+Analyze this social media performance data for {args.event}:
+
+{format_analysis_data_as_markdown(analysis_results, args.event, p1_start, p1_end, p2_start, p2_end)}
+
+Provide strategic insights focusing on:
+1. Key performance drivers and changes
+2. Platform-specific optimization opportunities
+3. Content strategy recommendations  
+4. Resource allocation guidance
+5. Tactical next steps
+
+Be specific and actionable in your recommendations.
+"""
+                
+                response = client.chat.completions.create(
+                    model="gpt-5-reasoning-alpha-2025-07-13",
+                    messages=[
+                        {"role": "system", "content": "You are a strategic social media expert. Provide actionable insights based on performance data."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    max_tokens=3000,
+                    temperature=0.2
+                )
+                
+                ai_content = f"""# Strategic Analysis Report
+## {args.event}
+
+**Generated**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  
+**Model**: GPT-5 Reasoning  
+
+---
+
+{response.choices[0].message.content}
+
+---
+
+*Analysis based on comprehensive platform performance data*
+"""
+                
+                ai_file = f"output/{event_slug}_ai_insights_{timestamp}.md"
+                with open(ai_file, 'w') as f:
+                    f.write(ai_content)
+                
+                logger.info(f"AI insights: {ai_file}")
+        
+        except ImportError:
+            logger.warning("OpenAI package not installed: pip install openai")
+        except Exception as e:
+            logger.warning(f"AI analysis failed: {e}")
+    
+    # Summary
+    total_eng_p1 = sum([p['period1']['total_engagement'] for p in analysis_results.values()])
+    total_eng_p2 = sum([p['period2']['total_engagement'] for p in analysis_results.values()])
+    change_pct = ((total_eng_p2 - total_eng_p1) / total_eng_p1 * 100) if total_eng_p1 > 0 else 0
+    
+    print(f"\nAnalysis Complete")
+    print(f"Engagement change: {change_pct:+.1f}%")
+    print(f"Platforms: {len(platforms)}")
+    print(f"Report: {report_file}")
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,29 @@
+# Data files (contain sensitive organizational data)
+data/*.csv
+data/*.xlsx
+data/*.json
+
+# Output files (generated reports)
+output/*.md
+output/*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Environment variables and API keys
+.env
+
+# IDE files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
